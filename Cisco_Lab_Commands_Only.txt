@@ -1,0 +1,377 @@
+CISCO LAB - COMMANDS ONLY
+(CAPS = your own value)
+
+=== 1. PASSWORD POLICY & RECOVERY ===
+enable
+conf t
+line console 0
+ password X
+ login
+ exit
+line aux 0
+ password X
+ login
+ exit
+line vty 0 4
+ password X
+ login
+ exit
+enable secret X
+service password-encryption
+security passwords min-length 8
+security passwords lifetime 30
+security passwords history 5
+login delay 5
+login on-failure log
+login on-success log
+security authentication failure rate 3 log
+login block-for 120 attempts 3 within 30
+do wr
+
+! Recovery
+Ctrl+Break (during boot)
+confreg 0x2142
+reset
+conf t
+config-register 0x2102
+do wr
+
+! Backup / restore
+copy running-config tftp
+copy tftp running-config
+
+=== 2. TELNET & SSH ===
+! Telnet
+username U password P
+line vty 0 4
+ login local
+telnet IP
+
+! SSH
+hostname NAME
+ip domain-name X.LAB
+username U privilege 15 secret P
+crypto key generate rsa
+line vty 0 4
+ transport input ssh
+ login local
+ exit
+ip ssh version 2
+ssh -l U IP
+show ip ssh
+
+=== 3. ROUTING PROTOCOL AUTHENTICATION ===
+! RIP v2
+router rip
+ version 2
+ no auto-summary
+ network NET
+key chain NAME
+ key 1
+ key-string P
+interface X
+ ip rip authentication mode text
+ ip rip authentication key-chain NAME
+ shutdown
+ no shutdown
+
+! EIGRP
+router eigrp 100
+ no auto-summary
+ network NET WILDCARD
+key chain NAME
+ key 1
+ key-string P
+interface X
+ ip authentication mode eigrp 100 md5
+ ip authentication key-chain eigrp 100 NAME
+ shutdown
+ no shutdown
+
+! OSPF
+router ospf 1
+ network NET WILDCARD area 0
+interface X
+ ip ospf message-digest-key 1 md5 P
+ ip ospf authentication message-digest
+ shutdown
+ no shutdown
+
+! Redistribution (border router)
+router eigrp 100
+ redistribute ospf 1 metric 10000 100 255 10 1500
+router ospf 1
+ redistribute eigrp 100 subnets
+
+show ip eigrp neighbors
+show ip ospf neighbor
+
+=== 4. AAA ===
+! TACACS+
+username L privilege 15 secret P
+aaa new-model
+tacacs-server host SERVERIP
+tacacs-server key K
+aaa authentication login default group tacacs+ local
+aaa authorization exec default group tacacs+ local
+aaa accounting exec default start-stop group tacacs+
+line vty 0 4
+ login authentication default
+ transport input telnet
+
+! RADIUS
+username L privilege 15 secret P
+aaa new-model
+radius-server host SERVERIP auth-port 1645 acct-port 1646
+radius-server key K
+aaa authentication login default group radius local
+aaa authorization exec default group radius local
+aaa accounting exec default start-stop group radius
+line vty 0 4
+ login authentication default
+ transport input telnet
+
+=== 5. ACL ===
+! Standard (near destination)
+access-list 10 deny host SRC
+access-list 10 permit any
+interface X
+ ip access-group 10 out
+
+! Extended (near source)
+access-list 101 deny icmp host SRC host DST
+access-list 101 permit ip any any
+interface X
+ ip access-group 101 in
+
+! Named
+ip access-list extended NAME
+ deny tcp host SRC host DST eq 80
+ permit ip any any
+interface X
+ ip access-group NAME in
+
+show access-lists
+
+=== 6. NAT ===
+interface LANINT
+ ip nat inside
+interface WANINT
+ ip nat outside
+
+! Static
+ip nat inside source static PRIVATEIP PUBLICIP
+
+! Dynamic
+no ip nat inside source static PRIVATEIP PUBLICIP
+access-list 10 permit LANNET WILDCARD
+ip nat pool POOL STARTIP ENDIP netmask 255.255.255.0
+ip nat inside source list 10 pool POOL
+
+! PAT
+no ip nat inside source list 10 pool POOL
+access-list 11 permit LANNET WILDCARD
+ip nat inside source list 11 interface WANINT overload
+
+show ip nat translations
+
+=== 7. POLICY-BASED ROUTING ===
+! Source only
+ip access-list extended ACL1
+ permit ip host SRC any
+ exit
+route-map RMAP permit 10
+ match ip address ACL1
+ set ip next-hop IP1
+ exit
+interface INCOMINGINT
+ ip policy route-map RMAP
+
+! Destination only
+ip access-list extended ACL2
+ permit ip any host DST
+ exit
+route-map RMAP permit 11
+ match ip address ACL2
+ set ip next-hop IP2
+ exit
+end
+wr
+trace DST
+
+=== 8. SITE-TO-SITE VPN ===
+crypto isakmp policy 10
+ encryption aes 256
+ hash sha256
+ authentication pre-share
+ group 14
+ lifetime 3600
+ exit
+crypto isakmp key K address PEERIP
+crypto ipsec transform-set TRANSFORM esp-aes esp-sha-hmac
+ mode tunnel
+ exit
+access-list 100 permit ip LOCALLAN WILDCARD REMOTELAN WILDCARD
+crypto map VPN-MAP 10 ipsec-isakmp
+ set peer PEERIP
+ match address 100
+ set transform-set TRANSFORM
+ exit
+interface WANINT
+ crypto map VPN-MAP
+
+show crypto isakmp sa
+show crypto ipsec sa
+
+=== 9. DMVPN ===
+! Every router
+ip route 0.0.0.0 0.0.0.0 NEXTHOP
+
+! Hub
+interface tunnel 0
+ ip address 10.0.0.1 255.255.255.0
+ no shutdown
+ tunnel mode gre multipoint
+ tunnel source INT
+ tunnel key 100
+ ip nhrp map multicast dynamic
+ ip nhrp authentication K
+ ip nhrp network-id 10
+ exit
+
+! Spoke
+interface tunnel 0
+ ip address 10.0.0.X 255.255.255.0
+ tunnel mode gre multipoint
+ tunnel source INT
+ ip nhrp nhs 10.0.0.1
+ ip nhrp map 10.0.0.1 HUBPUBLICIP
+ ip nhrp map multicast HUBPUBLICIP
+ ip nhrp authentication K
+ ip nhrp network-id 10
+ exit
+
+! EIGRP (all routers)
+router eigrp 100
+ network 10.0.0.0 0.0.0.255
+ network LOOPBACK 0.0.0.0
+ no auto-summary
+ exit
+
+! Hub tunnel
+interface tunnel 0
+ no ip split-horizon eigrp 100
+ no ip next-hop-self eigrp 100
+
+show ip nhrp
+show dmvpn
+
+=== 10. IPv6 ===
+ipv6 unicast-routing
+interface X
+ ipv6 address PREFIX/64
+ no shutdown
+ exit
+
+! EIGRP
+ipv6 router eigrp 100
+ eigrp router-id 1.1.1.2
+ no shutdown
+ exit
+interface X
+ ipv6 eigrp 100
+
+! OSPF
+ipv6 router ospf 10
+ router-id 1.1.1.5
+ exit
+interface X
+ ipv6 ospf 10 area 0
+
+! Redistribution (border router)
+ipv6 router eigrp 100
+ redistribute ospf 10 metric 10000 100 255 1 1500 include-connected
+ipv6 router ospf 10
+ redistribute eigrp 100 metric-type 1 include-connected
+
+show ipv6 route
+show ipv6 eigrp neighbors
+show ipv6 ospf neighbor
+
+=== 11. INTER-VLAN ROUTING ===
+! Switch
+vlan 10
+ name NETWORK
+ exit
+vlan 20
+ name CYBER
+ exit
+interface f0/1
+ switchport mode access
+ switchport access vlan 10
+ exit
+interface f0/3
+ switchport mode access
+ switchport access vlan 20
+ exit
+interface f0/5
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ exit
+do show vlan brief
+
+! Router
+interface g0/0.10
+ encapsulation dot1Q 10
+ ip address 192.168.10.1 255.255.255.0
+ exit
+interface g0/0.20
+ encapsulation dot1Q 20
+ ip address 192.168.20.1 255.255.255.0
+ exit
+interface g0/0
+ no shutdown
+
+=== 12. PORT SECURITY, ETHERCHANNEL, DHCP SNOOPING, BPDU GUARD ===
+! Port security
+interface f0/1
+ switchport mode access
+ switchport port-security
+ switchport port-security mac-address sticky
+ switchport port-security violation shutdown
+ no shutdown
+do wr
+show port-security interface f0/1
+
+! EtherChannel (both switches)
+interface range f0/1-2
+ shutdown
+ channel-group 1 mode active
+ no shutdown
+ exit
+do wr
+show etherchannel summary
+
+! DHCP snooping
+ip dhcp snooping
+ip dhcp snooping vlan 1
+interface f0/1
+ ip dhcp snooping trust
+do wr
+
+! BPDU guard
+interface f0/3
+ switchport mode access
+ spanning-tree portfast
+ spanning-tree bpduguard enable
+ exit
+do wr
+
+=== ALWAYS ===
+enable
+conf t
+do wr
+show run
+show ip interface brief
+show ip route
+ping IP

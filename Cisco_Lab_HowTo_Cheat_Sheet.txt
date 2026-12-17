@@ -1,0 +1,202 @@
+CISCO LAB: "HOW TO DO IT" CHEAT SHEET
+Network Security Essentials Lab (BNC59111) - Sayan Kumar Garai, BWU/BNC/24/151
+
+Remember the STEPS and the FIRST KEYWORD. Type it, add a space, press ?
+and the router tells you the rest.
+
+================================================================
+THE ? TRICK IN 4 LINES
+================================================================
+?            alone = all commands in this mode
+co?          (no space) = commands starting with "co"
+word ?       (with space) = what can come NEXT
+<cr>         in the list = command is complete, press Enter
+Tab          completes a word
+do show run  / do wr = run an exec command from config mode
+% Incomplete          = add more words
+% Invalid input ^     = typo or wrong mode (check the prompt)
+
+================================================================
+EVERY TASK = SAME 5 MOVES
+================================================================
+1. MODE   - enable -> conf t
+2. WHERE  - go into the right place: interface X / line vty 0 4 / router ospf 1
+3. WHAT   - type the topic word + ?  (e.g. ip ospf ?) and pick from the list
+4. SAVE   - do wr
+5. CHECK  - a show command or ping
+
+================================================================
+WHICH PLACE DO I GO INTO?
+================================================================
+Prompt               Enter with        Typical things you set there
+R(config)#           conf t            hostname, username, access-list, ip nat pool,
+                                       crypto, route-map, vlan
+R(config-if)#        interface f0/0    ip address, no shut, ip nat inside, access-group,
+                                       ip ospf, tunnel, switchport
+R(config-line)#      line vty 0 4      password, login, transport input
+R(config-router)#    router ospf 1     network, redistribute, router-id, version
+
+================================================================
+EXPERIMENT RECIPES (steps in order - rest comes from ?)
+================================================================
+
+----------------------------------------------------------------
+1. PASSWORD POLICY & RECOVERY
+----------------------------------------------------------------
+1. Line passwords: line console 0 / aux 0 / vty 0 4 -> password X -> login
+2. Privileged: enable secret X ; hide plain text: service password-encryption
+3. Policy: security passwords ? (min-length, lifetime, history);
+   lockout: login block-for ?
+4. Recovery: Ctrl+Break at boot -> confreg 0x2142 -> reset ;
+   later config-register 0x2102
+5. Backup: copy running-config tftp  |  Restore: copy tftp running-config
+CHECK: show run
+DON'T FORGET: 0x2142 = skip saved config, 0x2102 = normal boot.
+
+----------------------------------------------------------------
+2. TELNET & SSH
+----------------------------------------------------------------
+1. Make a user: username U password P (SSH: privilege 15 secret P)
+2. Telnet: line vty 0 4 -> login local
+3. SSH extras first: hostname -> ip domain-name -> crypto key generate rsa
+4. SSH line: line vty 0 4 -> transport input ssh -> login local ->
+   ip ssh version 2
+5. Connect from other router: telnet IP  or  ssh -l U IP
+CHECK: show ip ssh
+DON'T FORGET: SSH needs hostname + domain name + RSA key, or it will not start.
+
+----------------------------------------------------------------
+3. ROUTING PROTOCOL AUTHENTICATION
+----------------------------------------------------------------
+1. Run the protocol normally first (RIP v2 / EIGRP / OSPF), confirm neighbors
+2. RIP/EIGRP: make key chain NAME -> key 1 -> key-string P
+3. On each link: ip rip authentication ?  /  ip authentication ?
+   (EIGRP: mode eigrp 100 md5 + key-chain)
+4. OSPF has no key chain: on the link
+   ip ospf message-digest-key 1 md5 P  +  ip ospf authentication message-digest
+5. Two protocols meeting: redistribute ? inside each router ...
+CHECK: show ip eigrp neighbors / show ip ospf neighbor / ping
+DON'T FORGET: key and password identical on both ends. Bounce link
+(shutdown / no shutdown) after changing.
+
+----------------------------------------------------------------
+4. AAA (TACACS+ / RADIUS)
+----------------------------------------------------------------
+1. On server: add client (router name, IP, key) and users
+2. Router: username L privilege 15 secret P (local backup) -> aaa new-model
+3. Point to server: tacacs-server host IP + tacacs-server key K
+   (RADIUS: radius-server ?)
+4. Method lists: aaa authentication login default group tacacs+ local, then
+   aaa authorization ? and aaa accounting ?
+5. Apply: line vty 0 4 -> login authentication default -> transport input telnet
+CHECK: telnet to the router from a PC and log in with the server user
+DON'T FORGET: end the method list with "local" so you are never locked out.
+
+----------------------------------------------------------------
+5. ACL
+----------------------------------------------------------------
+1. Decide: Standard (1-99, source only, put near destination) or
+   Extended (100-199, put near source)
+2. Write rules: access-list N deny ?  then  access-list N permit any
+   (extended: permit ip any any)
+3. Named ACL: ip access-list extended NAME -> deny tcp host A host B eq 80 ->
+   permit ip any any
+4. Apply on the interface: ip access-group N|NAME in|out
+CHECK: show access-lists, and test with ping / browser
+DON'T FORGET: hidden "deny all" at the end - always add a permit line.
+in = entering router, out = leaving.
+
+----------------------------------------------------------------
+6. NAT (STATIC, DYNAMIC, PAT)
+----------------------------------------------------------------
+1. Mark sides: LAN interface ip nat inside ; WAN interface ip nat outside
+2. Static: ip nat inside source static PRIVATE PUBLIC
+3. Dynamic: access-list N permit LAN WILDCARD -> ip nat pool NAME START END
+   netmask M -> ip nat inside source list N pool NAME
+4. PAT: ip nat inside source list N interface WAN overload
+CHECK: show ip nat translations
+DON'T FORGET: remove the old NAT type with "no ..." before the next one.
+
+----------------------------------------------------------------
+7. POLICY-BASED ROUTING
+----------------------------------------------------------------
+1. ACL picks the traffic: permit ip host SRC any (source-only) or
+   permit ip any host DST (destination-only)
+2. route-map NAME permit 10 -> match ip address ACL -> set ip next-hop IP
+3. Apply on the interface where traffic comes IN: ip policy route-map NAME
+CHECK: trace DEST from the PC - path should change
+DON'T FORGET: same route-map name for both policies; use different sequence
+numbers (10, 11).
+
+----------------------------------------------------------------
+8. SITE-TO-SITE VPN
+----------------------------------------------------------------
+1. Phase 1: crypto isakmp policy 10 -> encryption / hash / authentication /
+   group / lifetime (use ? on each); then crypto isakmp key K address PEER
+2. Phase 2: crypto ipsec transform-set T esp-aes esp-sha-hmac -> mode tunnel
+3. Interesting traffic: access-list 100 permit ip LAN1 WC LAN2 WC
+4. Bind: crypto map M 10 ipsec-isakmp -> set peer / match address 100 /
+   set transform-set
+5. Apply: interface WAN -> crypto map M. Repeat MIRRORED on the other router
+CHECK: show crypto isakmp sa / show crypto ipsec sa / ping LAN to LAN
+DON'T FORGET: other side swaps peer IP and the two LANs in the ACL.
+Everything else identical.
+
+----------------------------------------------------------------
+9. DMVPN
+----------------------------------------------------------------
+1. Default route to the ISP: ip route 0.0.0.0 0.0.0.0 NEXTHOP
+2. Tunnel on every router: interface tunnel 0 -> IP -> tunnel mode gre
+   multipoint -> tunnel source ?
+3. NHRP: ip nhrp network-id + ip nhrp authentication ;
+   hub: ip nhrp map multicast dynamic
+4. Spokes: ip nhrp nhs HUBTUNNELIP, ip nhrp map HUBTUNNELIP HUBPUBLIC,
+   ip nhrp map multicast HUBPUBLIC
+5. Routing: router eigrp 100 on tunnel + loopbacks; on hub tunnel
+   no ip split-horizon eigrp 100 and no ip next-hop-self eigrp 100
+CHECK: show ip nhrp / show dmvpn / ping tunnel IPs
+DON'T FORGET: your notes show only the GRE/NHRP part; ask your teacher if the
+IPsec protection step is needed.
+
+----------------------------------------------------------------
+10. IPv6 ROUTING
+----------------------------------------------------------------
+1. ipv6 unicast-routing first, on every router
+2. Addresses: interface X -> ipv6 address PREFIX/64 -> no shutdown
+3. EIGRP: ipv6 router eigrp 100 -> eigrp router-id -> no shutdown ;
+   then on interface: ipv6 eigrp 100
+4. OSPF: ipv6 router ospf 10 -> router-id ; then on interface:
+   ipv6 ospf 10 area 0
+5. Join them: redistribute ? in each protocol (border router)
+CHECK: show ipv6 route / show ipv6 eigrp neighbors / show ipv6 ospf neighbor
+DON'T FORGET: no "network" command in IPv6 - enable the protocol on the
+interface. Unique router-id per router.
+
+----------------------------------------------------------------
+11. INTER-VLAN ROUTING
+----------------------------------------------------------------
+1. Switch: vlan 10 -> name X (repeat for 20)
+2. Host ports: interface f0/1 -> switchport mode access ->
+   switchport access vlan 10
+3. Uplink to router: switchport mode trunk
+   (+ switchport trunk allowed vlan 10,20)
+4. Router: interface g0/0.10 -> encapsulation dot1Q 10 ->
+   ip address GATEWAY MASK (repeat .20)
+5. Bring up the physical port: interface g0/0 -> no shutdown
+CHECK: show vlan brief / show interfaces trunk / ping across VLANs
+DON'T FORGET: PC default gateway = sub-interface IP of its VLAN.
+
+----------------------------------------------------------------
+12. PORT SECURITY, ETHERCHANNEL, DHCP SNOOPING, BPDU GUARD
+----------------------------------------------------------------
+1. Port security: access port -> switchport port-security ->
+   switchport port-security ? (mac-address sticky, violation shutdown)
+2. EtherChannel (both ends): interface range f0/1-2 -> channel-group 1 mode active
+3. DHCP snooping: ip dhcp snooping -> ip dhcp snooping vlan 1 ->
+   real server port: ip dhcp snooping trust
+4. BPDU guard: edge port -> spanning-tree portfast ->
+   spanning-tree bpduguard enable
+CHECK: show port-security interface X / show etherchannel summary /
+show ip dhcp snooping
+DON'T FORGET: violated port goes err-disabled: shutdown then no shutdown.
+Only the trusted port may give DHCP offers.
